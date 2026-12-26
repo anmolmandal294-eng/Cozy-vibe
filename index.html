@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Cozy-vibe 3D Survival</title>
+  <style>
+    :root {
+      --bg-dark: #0A1F44;
+      --glass-deep: #0D3E7C;
+      --accent: #1579E6;
+      --accent-soft: #5BAFF9;
+      --ice: #B9DEFF;
+      --text: #EAF6FF;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg-dark); color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    #canvas-wrap { position: fixed; inset: 0; }
+    .glass {
+      background: linear-gradient(145deg, rgba(13, 62, 124, 0.52), rgba(10, 31, 68, 0.42));
+      backdrop-filter: blur(14px) saturate(150%);
+      -webkit-backdrop-filter: blur(14px) saturate(150%);
+      border: 1px solid rgba(185, 222, 255, 0.28);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(234, 246, 255, 0.22);
+    }
+    #hud-top {
+      position: fixed; top: 12px; left: 12px; right: 12px;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+      pointer-events: none; z-index: 10;
+    }
+    .panel {
+      pointer-events: auto; border-radius: 16px; padding: 8px 12px;
+      display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+    }
+    button {
+      background: rgba(21, 121, 230, 0.28); color: var(--text);
+      border: 1px solid rgba(185, 222, 255, 0.32); border-radius: 12px;
+      padding: 7px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+      transition: transform 0.14s ease, background 0.14s ease;
+    }
+    button:hover { transform: translateY(-1px); background: rgba(91, 175, 249, 0.36); }
+    button.active { background: var(--accent); border-color: var(--ice); }
+    #status { font-size: 11px; color: var(--ice); padding: 4px 8px; border-radius: 10px; background: rgba(10,31,68,0.55); }
+    #joy-zone {
+      position: fixed; left: 18px; bottom: 22px; width: 126px; height: 126px;
+      border-radius: 50%; z-index: 10; touch-action: none;
+    }
+    #joy-stick {
+      position: absolute; left: 50%; top: 50%; width: 52px; height: 52px;
+      margin: -26px 0 0 -26px; border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, var(--accent-soft), var(--accent));
+      border: 1px solid var(--ice); pointer-events: none;
+    }
+    #action-pad {
+      position: fixed; right: 18px; bottom: 22px;
+      display: flex; flex-direction: column; gap: 8px; z-index: 10;
+    }
+    #swing-btn {
+      width: 84px; height: 84px; border-radius: 50%; font-size: 13px;
+      background: radial-gradient(circle at 30% 30%, var(--accent-soft), var(--glass-deep));
+    }
+    #tools-bar {
+      position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+      border-radius: 18px; padding: 6px 8px; display: flex; gap: 6px; z-index: 10;
+      max-width: calc(100vw - 240px); overflow-x: auto;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <div id="hud-top">
+    <div class="panel glass" id="season-bar">
+      <button data-season="spring" class="active">Spring</button>
+      <button data-season="autumn">Autumn</button>
+      <button data-season="winter">Winter</button>
+    </div>
+    <div class="panel glass" id="weather-bar">
+      <button data-weather="CLEAR" class="active">Clear</button>
+      <button data-weather="RAIN">Rain</button>
+      <button data-weather="SNOW">Snow</button>
+      <button data-weather="FOG">Fog</button>
+    </div>
+    <div id="status">Loading models...</div>
+  </div>
+
+  <div id="joy-zone" class="glass"><div id="joy-stick"></div></div>
+
+  <div id="tools-bar" class="glass">
+    <button data-tool="tool_axe.glb" class="active">Axe</button>
+    <button data-tool="tool_pickaxe.glb">Pickaxe</button>
+    <button data-tool="tool_hoe.glb">Hoe</button>
+    <button data-tool="tool_sickle.glb">Sickle</button>
+    <button data-tool="tool_fishing_rod.glb">Rod</button>
+  </div>
+
+  <div id="action-pad">
+    <button id="time-btn" class="glass">Day/Night</button>
+    <button id="swing-btn" class="glass">Use Tool</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    const SKIP_FILES = new Set(['rock_base.glb', 'land_summer.glb']);
+    const MODEL_BASE = './models/';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#5BAFF9');
+    scene.fog = new THREE.FogExp2('#B9DEFF', 0.015);
+
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 220);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    document.getElementById('canvas-wrap').appendChild(renderer.domElement);
+
+    const hemi = new THREE.HemisphereLight('#EAF6FF', '#0D3E7C', 0.9);
+    scene.add(hemi);
+    const sun = new THREE.DirectionalLight('#FFF6E0', 1.25);
+    sun.position.set(18, 28, 12);
+    sun.castShadow = true;
+    scene.add(sun);
+
+    const loader = new GLTFLoader();
+    const mixers = [];
+    const seasons = { spring: null, autumn: null, winter: null };
+    const worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+
+    // Fallback ground so the scene is never empty
+    const fallbackGround = new THREE.Mesh(
+      new THREE.PlaneGeometry(45, 45),
+      new THREE.MeshStandardMaterial({ color: '#1579E6', roughness: 0.85 })
+    );
+    fallbackGround.rotation.x = -Math.PI / 2;
+    fallbackGround.receiveShadow = true;
+    scene.add(fallbackGround);
+
+    const statusEl = document.getElementById('status');
+    let loadedCount = 0;
+    let triedCount = 0;
+
+    function safeLoad(file, onOk) {
+      if (SKIP_FILES.has(file)) return;
+      triedCount++;
+      loader.load(
+        MODEL_BASE + file,
+        (gltf) => {
+          loadedCount++;
+          gltf.scene.traverse((obj) => {
+            if (obj.isMesh) { obj.castShadow = true; obj.receiveShadow = true; }
+          });
+          if (gltf.animations && gltf.animations.length) {
+            const mixer = new THREE.AnimationMixer(gltf.scene);
+            gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
+            mixers.push(mixer);
+          }
+          onOk(gltf.scene);
+          statusEl.textContent = `Loaded ${loadedCount}/${triedCount}`; }, undefined, () => { statusEl.textContent = `Loaded ${loadedCount} (some missing)`; }
+      );
+    }
+
+    // Seasonal terrain
+    safeLoad('land_spring.glb', (s) => { s.scale.setScalar(2.2); seasons.spring = s; worldGroup.add(s); });
+    safeLoad('land_autumn.glb', (s) => { s.scale.setScalar(2.2); s.visible = false; seasons.autumn = s; worldGroup.add(s); });
+    safeLoad('land_winter.glb', (s) => { s.scale.setScalar(2.2); s.visible = false; seasons.winter = s; worldGroup.add(s); });
+
+    // Trail, river & bridge
+    safeLoad('trail_path.glb', (s) => { s.position.set(0, 0.05, 0); worldGroup.add(s); });
+    safeLoad('river_bed.glb', (s) => { s.position.set(0, 0.02, -7); worldGroup.add(s); });
+    safeLoad('bridge_wood.glb', (s) => { s.position.set(0, 0.15, -7); worldGroup.add(s); });
+
+    // Props & animated minerals
+    const propSpots = [
+      ['tree_pine.glb', [-6, 0, -3]],
+      ['tree_broadleaf.glb', [6, 0, -4]],
+      ['tree_dead.glb', [9, 0, 4]],
+      ['bush_berry.glb', [-3, 0, 4]],
+      ['fern_plant.glb', [3, 0, 3]],
+      ['campfire_logs.glb', [0, 0, 5]],
+      ['camp_tent.glb', [-8, 0, 6]],
+      ['mineral_silver.glb', [5, 0.4, -9]],
+      ['mineral_gold.glb', [-5, 0.4, -9]],
+      ['mineral_diamond.glb', [0, 0.4, -12]],
+      ['crop_sprout.glb', [7, 0, 1]],
+      ['crop_grown.glb', [8.5, 0, 1]]
+    ];
+    propSpots.forEach(([file, pos]) => {
+      safeLoad(file, (s) => { s.position.set(...pos); worldGroup.add(s); });
+    });
+
+    // Player & active tool
+    const player = new THREE.Group();
+    player.position.set(0, 0, 8);
+    scene.add(player);
+
+    const toolHolder = new THREE.Group();
+    toolHolder.position.set(0.45, 1.15, -0.75);
+    camera.add(toolHolder);
+    scene.add(camera);
+
+    let activeTool = null;
+    let swingTimer = 0;
+
+    function equipTool(file) {
+      safeLoad(file, (s) => {
+        if (activeTool) toolHolder.remove(activeTool);
+        activeTool = s;
+        activeTool.scale.setScalar(0.65);
+        toolHolder.add(activeTool);
+      });
+    }
+    equipTool('tool_axe.glb');
+
+    // Weather particles
+    const rainCount = 700;
+    const rainGeo = new THREE.BufferGeometry();
+    const rainPos = new Float32Array(rainCount * 3);
+    for (let i = 0; i < rainCount * 3; i += 3) {
+      rainPos[i] = (Math.random() - 0.5) * 40;
+      rainPos[i + 1] = Math.random() * 25;
+      rainPos[i + 2] = (Math.random() - 0.5) * 40;
+    }
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+    const rainPoints = new THREE.Points(
+      rainGeo,
+      new THREE.PointsMaterial({ color: '#EAF6FF', size: 0.14, transparent: true, opacity: 0.75 })
+    );
+    rainPoints.visible = false;
+    scene.add(rainPoints);
+
+    let weather = 'CLEAR';
+    document.querySelectorAll('#weather-bar button').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('#weather-bar button').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        weather = btn.dataset.weather;
+        rainPoints.visible = weather === 'RAIN' || weather === 'SNOW';
+        scene.fog.density = weather === 'FOG' ? 0.055 : 0.015;
+      };
+    });
+
+    document.querySelectorAll('#season-bar button').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('#season-bar button').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const key = btn.dataset.season;
+        Object.entries(seasons).forEach(([k, mesh]) => { if (mesh) mesh.visible = k === key; });
+      };
+    });
+
+    document.querySelectorAll('#tools-bar button').forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll('#tools-bar button').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        equipTool(btn.dataset.tool);
+      };
+    });
+
+    let timeOfDay = 0.28;
+    document.getElementById('time-btn').onclick = () => {
+      timeOfDay = (timeOfDay + 0.25) % 1;
+    };
+    document.getElementById('swing-btn').onclick = () => { swingTimer = 0.35; };
+
+    // Virtual joystick
+    const joyZone = document.getElementById('joy-zone');
+    const joyStick = document.getElementById('joy-stick');
+    let joyVec = { x: 0, y: 0 }, joyId = null;
+
+    function updateJoy(touch) {
+      const r = joyZone.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      let dx = touch.clientX - cx, dy = touch.clientY - cy;
+      const maxR = r.width * 0.38;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+      joyStick.style.transform = `translate(${dx}px,${dy}px)`;
+      joyVec.x = dx / maxR;
+      joyVec.y = dy / maxR;
+    }
+    joyZone.addEventListener('touchstart', (e) => { const t = e.changedTouches[0]; joyId = t.identifier; updateJoy(t); }, { passive: true });
+    joyZone.addEventListener('touchmove', (e) => { for (const t of e.changedTouches) if (t.identifier === joyId) updateJoy(t); }, { passive: true });
+    const resetJoy = () => { joyId = null; joyVec = { x: 0, y: 0 }; joyStick.style.transform = 'translate(0,0)'; };
+    joyZone.addEventListener('touchend', resetJoy);
+    joyZone.addEventListener('touchcancel', resetJoy);
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      mixers.forEach((m) => m.update(dt));
+
+      // Movement
+      const speed = 6.5;
+      player.position.x += joyVec.x * speed * dt;
+      player.position.z += joyVec.y * speed * dt;
+      camera.position.lerp(new THREE.Vector3(player.position.x, player.position.y + 2.2, player.position.z + 5.5), 0.12);
+      camera.lookAt(player.position.x, player.position.y + 1.1, player.position.z - 4);
+
+      // Tool swing
+      if (swingTimer > 0) {
+        swingTimer = Math.max(0, swingTimer - dt);
+        toolHolder.rotation.x = Math.sin((1 - swingTimer / 0.35) * Math.PI) * -1.1;
+      } else {
+        toolHolder.rotation.x = THREE.MathUtils.lerp(toolHolder.rotation.x, 0, 0.2);
+      }
+
+      // Day/Night
+      timeOfDay = (timeOfDay + dt / 180) % 1;
+      const daylight = Math.max(0, Math.sin(timeOfDay * Math.PI * 2));
+      sun.intensity = 0.15 + daylight * 1.25;
+      hemi.intensity = 0.25 + daylight * 0.75;
+      scene.background = new THREE.Color().lerpColors(new THREE.Color('#0A1F44'), new THREE.Color('#5BAFF9'), daylight);
+
+      // Weather fall
+      if (rainPoints.visible) {
+        const arr = rainGeo.attributes.position.array;
+        const fallSpeed = weather === 'SNOW' ? 3.5 : 18;
+        for (let i = 1; i < arr.length; i += 3) {
+          arr[i] -= fallSpeed * dt;
+          if (arr[i] < 0) arr[i] = 25;
+        }
+        rainGeo.attributes.position.needsUpdate = true;
+      }
+
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
